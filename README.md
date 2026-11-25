@@ -71,6 +71,40 @@ El frontend se conecta siempre al **Gateway (8090)**, que revisa el token JWT y 
 
 MS-Usuarios crea un usuario por rol al arrancar (administrador, anfitrión e inquilino). Cuáles son, y dónde están sus contraseñas, se explica en el README de MS-Usuarios.
 
+## Pruebas de integración
+
+Hay dos niveles de pruebas.
+
+### 1. Pruebas automáticas de cada servicio (JUnit)
+
+Se corren con `.\mvnw test` dentro de cada repo. Las de seguridad e integración son:
+
+| Repo | Pruebas | Qué revisan |
+|---|---|---|
+| `apigateway` | `FiltroJwtTest` | La tabla de permisos por rol, tokens alterados, vencidos o de renovación, y que las cabeceras del usuario salgan del token |
+| `MS-USUARIOS` | `AuthIntegracionTest` (MockMvc) | Registro, login, `/me`, respuestas 401 y 403, renovación del token y creación del perfil en MS-Inquilinos |
+| `MS-RESERVAS` | `ReservaControllerTest`, `ReservaServiceTest` | Que un inquilino solo vea y cree reservas a su nombre |
+| `MS-MENSAJERIA` | `ContactoControllerTest` (MockMvc) | El formulario de contacto y sus validaciones |
+
+### 2. Colección de Postman (todo el backend junto)
+
+`postman/HomeRentSolution.postman_collection.json` recorre el sistema completo **a través del Gateway**, con 25 peticiones en 5 carpetas: autenticación, propiedades y precios, reservas, usuarios y contacto. Cada petición revisa su resultado, por ejemplo:
+
+- el login guarda los tokens que usan las peticiones siguientes;
+- un inquilino que reserva enviando otro `idInquilino` queda igual a su nombre;
+- un inquilino que pide una reserva ajena recibe 403.
+
+Para correrla:
+
+1. Levantar el backend completo con los **datos de ejemplo** (si se usó antes, ejecutar `reiniciar_datos.sql` y volver a arrancar).
+2. En Postman: *Import* → elegir el archivo → clic derecho sobre la colección → *Run collection* → *Run*. O con Postman CLI:
+   ```
+   postman collection run postman/HomeRentSolution.postman_collection.json
+   ```
+   El Gateway se toma de la variable `baseUrl` (`http://localhost:8090`).
+
+Resultado esperado: 25 peticiones y 40 verificaciones, sin fallas.
+
 ## Volver a los datos de ejemplo
 
 `reiniciar_datos.sql` borra todas las bases y las crea vacías. Al volver a arrancar, cada servicio carga sus datos de ejemplo.
