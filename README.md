@@ -1,0 +1,85 @@
+# Home Rent Solution · Infraestructura del backend
+
+Cómo levantar todo el backend en un PC: las bases de datos, el orden de arranque y un script que abre todos los servicios.
+
+## Requisitos
+
+- **Java 25** (JDK).
+- **MySQL 8** encendido en el puerto 3306, con el usuario `root` sin contraseña (por ejemplo, el de Laragon).
+- Los repos clonados **uno al lado del otro**, en la misma carpeta que este:
+
+```
+backend/
+├── infraestructura/     ← este repo
+├── eureka/
+├── apigateway/
+├── MS-ANFITRIONES/
+├── MS-COMENTARIOS/
+├── MS-INQUILINOS/
+├── MS-LIMPIEZA/
+├── MS-MENSAJERIA/
+├── MS-PAGOS/
+├── MS-PRECIOS/
+├── MS-PROPIEDADES/
+├── MS-RESERVAS/
+├── MS-SEGUROS/
+└── MS-USUARIOS/
+```
+
+No hace falta RabbitMQ: MS-Reservas y MS-Pagos funcionan sin él.
+
+## Pasos
+
+1. **Crear las bases de datos** (solo la primera vez): ejecutar `crear_bases.sql` en HeidiSQL (*Archivo → Cargar archivo SQL → Ejecutar*) o en la consola:
+   ```
+   mysql -u root < crear_bases.sql
+   ```
+   Tres servicios (Anfitriones, Comentarios y Limpieza) no crean su base solos, así que sin este paso no arrancan.
+2. **Levantar todo:** doble clic en `levantar_todo.bat`. Abre una ventana por servicio en este orden:
+   1. **Eureka**, y espera 30 segundos.
+   2. **Los 11 microservicios**.
+   3. **El API Gateway**, al final.
+3. Esperar 1 o 2 minutos (la primera vez más, porque cada servicio se compila) y revisar:
+   - **Eureka:** http://localhost:8761 → deben aparecer los 11 microservicios y el Gateway.
+   - **Swagger:** http://localhost:8090/swagger-ui.html → elegir el servicio en *Select a definition*.
+
+Para detener un servicio, cerrar su ventana o presionar `Ctrl + C` dentro de ella.
+
+## Servicios
+
+| Servicio | Puerto | Base de datos | Ruta en el Gateway |
+|---|---|---|---|
+| Eureka | 8761 | — | — |
+| API Gateway | 8090 | — | punto de entrada |
+| MS-Comentarios | 8080 | `db_comentarios_dev` | `/api/v1/comentarios` |
+| MS-Propiedades | 8081 | `db_propiedades` | `/api/v1/propiedades` |
+| MS-Anfitriones | 8082 | `db_anfitriones_dev` | `/api/v1/anfitriones` |
+| MS-Inquilinos | 8083 | `db_inquilinos` | `/api/v1/inquilinos` |
+| MS-Reservas | 8084 | `db_reservas` | `/api/v1/reservas` |
+| MS-Pagos | 8085 | `db_pagos` | `/api/v1/pagos` |
+| MS-Limpieza | 8086 | `db_limpieza` | `/api/v1/limpiezas` |
+| MS-Mensajería | 8087 | `db_mensajeria` | `/api/v1/mensajes`, `/api/v1/contacto` |
+| MS-Precios | 8088 | `db_precios` | `/api/v1/precios` |
+| MS-Seguros | 8089 | `db_seguros` | `/api/v1/seguros` |
+| MS-Usuarios | 8091 | `db_usuarios` | `/api/v1/auth`, `/api/v1/usuarios` |
+
+`db_anfitriones_test` la usan solo las pruebas de MS-Anfitriones.
+
+El frontend se conecta siempre al **Gateway (8090)**, que revisa el token JWT y los permisos por rol antes de enviar cada petición al microservicio que corresponde.
+
+## Usuarios de prueba
+
+MS-Usuarios crea un usuario por rol al arrancar (administrador, anfitrión e inquilino). Cuáles son, y dónde están sus contraseñas, se explica en el README de MS-Usuarios.
+
+## Volver a los datos de ejemplo
+
+`reiniciar_datos.sql` borra todas las bases y las crea vacías. Al volver a arrancar, cada servicio carga sus datos de ejemplo.
+
+> ⚠️ Borra todo lo creado (cuentas registradas, reservas, pagos, mensajes) y no se puede deshacer. Ejecutarlo con los servicios detenidos.
+
+## Problemas comunes
+
+- **"Access denied for user 'root'"**: hay otro MySQL ocupando el puerto 3306 (por ejemplo, el servicio de Windows `MySQL80`). Detenerlo y encender el de Laragon.
+- **"Unknown database"**: falta ejecutar `crear_bases.sql`.
+- **"Port … was already in use"**: ese servicio ya está corriendo en otra ventana.
+- **Un servicio no aparece en Eureka**: esperar 30 segundos más; el registro no es inmediato.
