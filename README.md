@@ -2,6 +2,31 @@
 
 Cómo levantar todo el backend en un PC: las bases de datos, el orden de arranque y un script que abre todos los servicios.
 
+## Con Docker (sin instalar Java, MySQL ni Node)
+
+Requisitos: [Docker Desktop](https://www.docker.com/products/docker-desktop/), unos 6 GB de RAM libres e internet. Solo hace falta clonar **este** repo: el código de los demás se descarga y compila desde GitHub.
+
+```powershell
+git clone https://github.com/Home-Rent-Solution/Infraestructura.git
+cd Infraestructura
+docker compose up -d --build
+```
+
+La primera vez tarda, porque compila los 13 proyectos Java y el frontend. Si el PC se queda sin memoria, conviene compilar de a uno: `docker compose build ms-usuarios`, y así con cada servicio.
+
+| Qué | Dirección |
+|---|---|
+| Página | http://localhost:5173 |
+| API Gateway y Swagger | http://localhost:8090/swagger-ui.html |
+| Eureka | http://localhost:8761 |
+| RabbitMQ | http://localhost:15672 (usuario y clave `homerent`) |
+| MySQL | `127.0.0.1:3308` (usuario `root`, clave `homerent`) |
+
+- **Seguridad:** los puertos se abren solo hacia el propio PC, y los microservicios no se exponen. La única entrada a la API es el Gateway, que valida el JWT y los permisos.
+- **Claves:** son de desarrollo. Se cambian con un archivo `.env` que defina `MYSQL_CLAVE` y `RABBITMQ_CLAVE` antes del primer arranque.
+- **Detener:** `docker compose stop`. Los datos se conservan. `docker compose down -v` borra también los datos.
+
+
 ## Requisitos
 
 - **Java 25** (JDK).

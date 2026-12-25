@@ -1,0 +1,213 @@
+# Home Rent Solution completo: frontend, API Gateway, Eureka, 11 microservicios, MySQL y RabbitMQ.
+# El código se descarga y compila desde GitHub: no hace falta clonar los demás repos ni instalar Java.
+# Solo se abren puertos hacia este PC (127.0.0.1). Los microservicios no se exponen: se entra por el Gateway.
+
+name: home-rent-solution
+
+# ----- Configuración que comparten los servicios Java -----
+x-entorno-java: &entorno-java
+  TZ: America/Santiago
+  JAVA_TOOL_OPTIONS: "-XX:+UseSerialGC -Xmx256m -XX:TieredStopAtLevel=1"
+
+x-entorno-eureka: &entorno-eureka
+  EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka:8761/eureka/
+  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+
+x-entorno-mysql: &entorno-mysql
+  SPRING_DATASOURCE_USERNAME: root
+  SPRING_DATASOURCE_PASSWORD: ${MYSQL_CLAVE:-homerent}
+
+x-entorno-rabbit: &entorno-rabbit
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_USERNAME: homerent
+  SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_CLAVE:-homerent}
+  # Si un evento falla se reintenta 5 veces y se descarta, en vez de reintentarlo sin fin
+  SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_ENABLED: "true"
+  SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_MAX_ATTEMPTS: "5"
+  SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_INITIAL_INTERVAL: 2s
+
+x-espera-base: &espera-base
+  mysql:
+    condition: service_healthy
+  eureka:
+    condition: service_healthy
+
+x-espera-base-y-rabbit: &espera-base-y-rabbit
+  mysql:
+    condition: service_healthy
+  eureka:
+    condition: service_healthy
+  rabbitmq:
+    condition: service_healthy
+
+services:
+  # ----- Infraestructura -----
+  mysql:
+    image: mysql:8.4
+    command: --innodb-buffer-pool-size=128M --performance-schema=OFF
+    environment:
+      TZ: America/Santiago
+      MYSQL_ROOT_PASSWORD: ${MYSQL_CLAVE:-homerent}
+    ports:
+      - "127.0.0.1:3308:3306"
+    volumes:
+      - datos-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      TZ: America/Santiago
+      RABBITMQ_DEFAULT_USER: homerent
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_CLAVE:-homerent}
+    ports:
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+
+  eureka:
+    image: homerent/eureka
+    build: https://github.com/Home-Rent-Solution/Eureka.git#master
+    environment:
+      <<: *entorno-java
+    ports:
+      - "127.0.0.1:8761:8761"
+    healthcheck:
+      # La imagen de Java no trae curl ni wget: se revisa el puerto con bash
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8761"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # ----- Microservicios -----
+  ms-usuarios:
+    image: homerent/ms-usuarios
+    build: https://github.com/Home-Rent-Solution/MS-Usuarios.git#main
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_usuarios?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+    depends_on: *espera-base
+
+  ms-propiedades:
+    image: homerent/ms-propiedades
+    build: https://github.com/Home-Rent-Solution/MS-Propiedades.git#master
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_propiedades?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+    depends_on: *espera-base
+
+  ms-anfitriones:
+    image: homerent/ms-anfitriones
+    build: https://github.com/Home-Rent-Solution/MS-Anfitriones.git#master
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_anfitriones?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+    depends_on: *espera-base
+
+  ms-inquilinos:
+    image: homerent/ms-inquilinos
+    build: https://github.com/Home-Rent-Solution/MS-Inquilinos.git#master
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_inquilinos?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+    depends_on: *espera-base
+
+  ms-reservas:
+    image: homerent/ms-reservas
+    build: https://github.com/Home-Rent-Solution/MS-Reservas.git#main
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql, *entorno-rabbit]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_reservas?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+      MS_PROPIEDADES_URL: http://ms-propiedades:8081
+      MS_INQUILINOS_URL: http://ms-inquilinos:8083
+      MS_PAGOS_URL: http://ms-pagos:8085
+      MS_LIMPIEZA_URL: http://ms-limpieza:8086
+      MS_MENSAJERIA_URL: http://ms-mensajeria:8087
+      MS_PRECIOS_URL: http://ms-precios:8088
+    depends_on: *espera-base-y-rabbit
+
+  ms-pagos:
+    image: homerent/ms-pagos
+    build: https://github.com/Home-Rent-Solution/MS-Pagos.git#main
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql, *entorno-rabbit]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_pagos?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+      MS_RESERVAS_URL: http://ms-reservas:8084
+      MS_SEGUROS_URL: http://ms-seguros:8089
+    depends_on: *espera-base-y-rabbit
+
+  ms-limpieza:
+    image: homerent/ms-limpieza
+    build: https://github.com/Home-Rent-Solution/MS-Limpieza.git#main
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql, *entorno-rabbit]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_limpieza?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+      MS_RESERVAS_URL: http://ms-reservas:8084
+    depends_on: *espera-base-y-rabbit
+
+  ms-mensajeria:
+    image: homerent/ms-mensajeria
+    build: https://github.com/Home-Rent-Solution/MS-Mensajeria.git#main
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_mensajeria?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+      MS_INQUILINOS_URL: http://ms-inquilinos:8083
+    depends_on: *espera-base
+
+  ms-precios:
+    image: homerent/ms-precios
+    build: https://github.com/Home-Rent-Solution/MS-Precios.git#main
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_precios?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+    depends_on: *espera-base
+
+  ms-seguros:
+    image: homerent/ms-seguros
+    build: https://github.com/Home-Rent-Solution/MS-Seguros.git#master
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_seguros?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+      MS_RESERVAS_URL: http://ms-reservas:8084
+    depends_on: *espera-base
+
+  ms-comentarios:
+    image: homerent/ms-comentarios
+    build: https://github.com/Home-Rent-Solution/MS-Comentarios.git#main
+    environment:
+      <<: [*entorno-java, *entorno-eureka, *entorno-mysql]
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/db_comentarios?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+      MS_INQUILINOS_URL: http://ms-inquilinos:8083
+      MS_PROPIEDADES_URL: http://ms-propiedades:8081
+      MS_RESERVAS_URL: http://ms-reservas:8084
+    depends_on: *espera-base
+
+  # ----- Entrada -----
+  api-gateway:
+    image: homerent/api-gateway
+    build: https://github.com/Home-Rent-Solution/API-Gateway.git#main:apigateway
+    environment:
+      <<: [*entorno-java, *entorno-eureka]
+    ports:
+      - "127.0.0.1:8090:8090"
+    depends_on:
+      eureka:
+        condition: service_healthy
+
+  frontend:
+    image: homerent/frontend
+    build: https://github.com/HomeRentSolutionII/homerentsolution-web.git#master
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - api-gateway
+
+volumes:
+  datos-mysql:
